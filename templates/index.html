@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arduino sensor dashboard</title>
+<style>
+  :root { --bg:#e9eee9; --panel:#f8faf7; --ink:#16251f; --muted:#5d6f66; --line:#c7d2c9;
+          --ok:#0b6e4f; --bad:#b3261e; --warn:#9a6a00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121a16; --panel:#1b2620; --ink:#e6efe8; --muted:#93a79b; --line:#2f3f36;
+            --ok:#4fc79a; --bad:#ff8a80; --warn:#e8b94a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font-family: "Segoe UI", system-ui, sans-serif; line-height:1.4; }
+  header { display:flex; flex-wrap:wrap; gap:.75rem 2rem; align-items:baseline;
+           justify-content:space-between; padding:1.25rem 1.5rem; border-bottom:2px solid var(--ink); }
+  h1 { margin:0; font-size:1.35rem; font-weight:700; letter-spacing:-.01em; }
+  #status { font-weight:600; display:flex; align-items:center; gap:.5rem; }
+  #dot { width:.8rem; height:.8rem; border-radius:50%; background:var(--warn); }
+  #status.ok #dot { background:var(--ok); } #status.bad #dot { background:var(--bad); }
+  #meta { color:var(--muted); font-size:.85rem; width:100%; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:1px;
+         background:var(--line); border-bottom:1px solid var(--line); }
+  .cell { background:var(--panel); padding:1.25rem 1.5rem; min-height:150px; }
+  .cell h2 { margin:0 0 .75rem; font-size:1rem; font-weight:600; }
+  .row { display:flex; justify-content:space-between; gap:1rem; align-items:baseline; }
+  .key { color:var(--muted); font-size:.9rem; }
+  .val { font-size:1.9rem; font-weight:700; font-variant-numeric:tabular-nums; }
+  .val.small { font-size:1.15rem; }
+  .age { margin-top:.75rem; color:var(--muted); font-size:.8rem; }
+  .empty { color:var(--muted); }
+  .stale .val { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Arduino sensor dashboard</h1>
+  <div id="status" class="" role="status"><span id="dot"></span><span id="status-text">Connecting…</span></div>
+  <div id="meta"></div>
+</header>
+<main id="grid" aria-live="polite"></main>
+<script>
+const LABELS = {"arduino/thermo":"Temperature","arduino/distance":"Distance",
+  "arduino/knob":"Knob","arduino/movement":"Movement","arduino/buttons":"Buttons"};
+const STALE_AFTER = 10; // seconds without update
+
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function fmt(v){ if (typeof v === "number") return Number.isInteger(v) ? v : v.toFixed(2);
+                 if (typeof v === "boolean") return v ? "yes" : "no";
+                 if (v === null) return "–"; return esc(typeof v === "object" ? JSON.stringify(v) : v); }
+
+function cell(topic, item, now){
+  const title = LABELS[topic] || topic;
+  if (!item) return `<section class="cell"><h2>${title}</h2><div class="empty">No data yet. Waiting for ${esc(topic)}.</div></section>`;
+  const age = Math.max(0, now - item.ts);
+  let body;
+  const v = item.value;
+  if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+    body = Object.entries(v).map(([k,x]) => `<div class="row"><span class="key">${esc(k)}</span><span class="val ${Object.keys(v).length>2?'small':''}">${fmt(x)}</span></div>`).join("");
+  } else {
+    body = `<div class="row"><span class="key">value</span><span class="val">${fmt(v)}</span></div>`;
+  }
+  return `<section class="cell ${age>STALE_AFTER?'stale':''}"><h2>${title}</h2>${body}<div class="age">updated ${age.toFixed(0)} s ago</div></section>`;
+}
+
+async function tick(){
+  const st = document.getElementById("status");
+  try {
+    const r = await fetch("/api/sensors", {cache:"no-store"});
+    const d = await r.json();
+    const s = d.status;
+    st.className = s.connected ? "ok" : "bad";
+    document.getElementById("status-text").textContent =
+      s.connected ? "MQTT connected" : "MQTT disconnected (" + s.detail + ")";
+    document.getElementById("meta").textContent =
+      "Broker " + s.broker + " · rejected messages: " + s.errors;
+    document.getElementById("grid").innerHTML =
+      Object.entries(d.sensors).map(([t,i]) => cell(t,i,d.server_time)).join("");
+  } catch (e) {
+    st.className = "bad";
+    document.getElementById("status-text").textContent = "Dashboard server unreachable";
+  }
+}
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
