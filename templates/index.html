@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arduino sensor dashboard</title>
+<title>Arduino IoT Dashboard</title>
 <style>
   :root { --bg:#e9eee9; --panel:#f8faf7; --ink:#16251f; --muted:#5d6f66; --line:#c7d2c9;
           --ok:#0b6e4f; --bad:#b3261e; --warn:#9a6a00; }
@@ -35,11 +35,14 @@
 </head>
 <body>
 <header>
-  <h1>Arduino sensor dashboard</h1>
+  <h1>Arduino IoT Dashboard</h1>
   <div id="status" class="" role="status"><span id="dot"></span><span id="status-text">Connecting…</span></div>
   <div id="meta"></div>
 </header>
 <main id="grid" aria-live="polite"></main>
+<footer>
+  <p>IoT lab 2026</p>
+</footer>
 <script>
 const LABELS = {"arduino/thermo":"Temperature","arduino/distance":"Distance",
   "arduino/knob":"Knob","arduino/movement":"Movement","arduino/buttons":"Buttons"};
