@@ -96,13 +96,16 @@ Rules:
 """
 
 OUTPUT_FORMAT = """\
-Reply ONLY with the complete new content of every file you change, in exactly
-this format and with no other text:
+IMPORTANT - answer format. Reply ONLY with the complete new content of every
+file you change. No explanations, no summaries. Use exactly this format:
 
-FILE: path/to/file
+FILE: templates/index.html
+```html
+<entire new file content>
 ```
-<entire file content>
-```
+
+Write the line "FILE: <path>" before each code block. Change only the files that
+must change, but every file you output must be complete (never a fragment).
 """
 
 DOCUMENTATION = {
@@ -424,24 +427,66 @@ def call_llm(prompt):
 
 
 REPLY_PATTERN = re.compile(
-    r"FILE:\s*(\S+)\s*\n```[\w+-]*\n(.*?)\n```(?=\s*(?:FILE:|\Z))", re.DOTALL
+    r"FILE:\s*(\S+)\s*\n```[\w+-]*[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL
+)
+FENCE_PATTERN = re.compile(r"```[\w+-]*[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL)
+
+FORMAT_HINT = (
+    "Your previous reply did not follow the required format. Reply ONLY with "
+    "'FILE: <path>' followed by a code block containing the COMPLETE new file."
 )
 
 
+def extract_files(reply):
+    """Return {path: content}. Strict 'FILE: path' blocks first; otherwise a
+    code block that follows a mention of an editable file name; otherwise a
+    guess from the code itself (small local models often ignore the format)."""
+
+    found = {}
+
+    for path, content in REPLY_PATTERN.findall(reply):
+        path = path.strip("`*'\"")
+        if path in APP_FILES:
+            found[path] = content
+    if found:
+        return found
+
+    for match in FENCE_PATTERN.finditer(reply):
+        code = match.group(1)
+        before = reply[max(0, match.start() - 300):match.start()]
+        best, position = None, -1
+        for path in APP_FILES:
+            index = before.rfind(Path(path).name)
+            if index > position:
+                best, position = path, index
+        if best is None:
+            head = code.lstrip().lower()
+            if head.startswith(("<!doctype", "<html")):
+                best = next((x for x in APP_FILES if x.endswith(".html")), None)
+            elif "def create_app" in code:
+                best = next((x for x in APP_FILES if x.endswith(".py")), None)
+        if best:
+            found[best] = code
+
+    return found
+
+
 def apply_reply(reply):
-    """Write the files from the reply. Only APP_FILES may be changed."""
+    """Write the files from the reply. Only APP_FILES may be changed, and a
+    reply that is much shorter than the current file is rejected as a fragment."""
 
     written = []
 
-    for path, content in REPLY_PATTERN.findall(reply):
-
-        path = path.strip("`*'\"")
-
-        if path not in APP_FILES:
-            print("Ignored (not an editable file):", path)
-            continue
+    for path, content in extract_files(reply).items():
 
         target = Path(path)
+
+        if target.exists():
+            old = target.read_text(encoding="utf-8")
+            if len(content) < 0.6 * len(old):
+                print("Ignored (looks like a fragment, not a whole file):", path)
+                continue
+
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content + "\n", encoding="utf-8", newline="\n")
         written.append(path)
@@ -453,6 +498,11 @@ def apply_reply(reply):
 def generate_code(task, errors=None):
 
     reply = call_llm(build_prompt(task, errors))
+    Path("llm_last_reply.md").write_text(reply, encoding="utf-8")
+    if not extract_files(reply):
+        print("\n--- model reply (first 800 characters) ---")
+        print(reply[:800])
+        print("--- full reply saved to llm_last_reply.md ---\n")
 
     return 0 if apply_reply(reply) else 1
 
@@ -509,8 +559,9 @@ def main():
         print(f"\nAttempt {attempt}/{MAX_ATTEMPTS}")
 
         if generate_code(task, errors) != 0:
-            print("The reply contained no editable files.")
-            return
+            print("The reply contained no editable files; retrying.")
+            errors = FORMAT_HINT
+            continue
 
         code, output = test_project()
 
