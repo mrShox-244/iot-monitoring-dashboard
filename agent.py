@@ -437,34 +437,64 @@ FORMAT_HINT = (
 )
 
 
+INNER_FILE = re.compile(
+    r"^\s*(?:#|//|<!--)?\s*FILE:\s*(\S+?)\s*(?:-->)?\s*\n", re.IGNORECASE
+)
+
+
+def match_app_file(name):
+    name = name.strip("`*'\"<>")
+    for path in APP_FILES:
+        if name == path or Path(name).name == Path(path).name:
+            return path
+    return None
+
+
 def extract_files(reply):
-    """Return {path: content}. Strict 'FILE: path' blocks first; otherwise a
-    code block that follows a mention of an editable file name; otherwise a
-    guess from the code itself (small local models often ignore the format)."""
+    """Return {path: content}. Understands: 'FILE: path' before a code block,
+    'FILE: path' as the first line INSIDE the block, a block after a mention of
+    the file name, or a guess from the code. Tolerates a missing closing fence."""
 
     found = {}
 
     for path, content in REPLY_PATTERN.findall(reply):
-        path = path.strip("`*'\"")
-        if path in APP_FILES:
+        path = match_app_file(path)
+        if path:
             found[path] = content
     if found:
         return found
 
-    for match in FENCE_PATTERN.finditer(reply):
-        code = match.group(1)
-        before = reply[max(0, match.start() - 300):match.start()]
-        best, position = None, -1
-        for path in APP_FILES:
-            index = before.rfind(Path(path).name)
-            if index > position:
-                best, position = path, index
+    blocks = [(m.start(), m.group(1)) for m in FENCE_PATTERN.finditer(reply)]
+    if not blocks and "```" in reply:
+        # unterminated block: take everything after the opening fence
+        start = reply.index("```")
+        body = reply[start:].split("\n", 1)[1] if "\n" in reply[start:] else ""
+        blocks = [(start, body.rstrip().removesuffix("```").rstrip())]
+
+    for start, code in blocks:
+        best = None
+
+        inner = INNER_FILE.match(code)
+        if inner:
+            best = match_app_file(inner.group(1))
+            if best:
+                code = code[inner.end():]
+
+        if best is None:
+            before = reply[max(0, start - 300):start]
+            position = -1
+            for path in APP_FILES:
+                index = before.rfind(Path(path).name)
+                if index > position:
+                    best, position = path, index
+
         if best is None:
             head = code.lstrip().lower()
             if head.startswith(("<!doctype", "<html")):
                 best = next((x for x in APP_FILES if x.endswith(".html")), None)
             elif "def create_app" in code:
                 best = next((x for x in APP_FILES if x.endswith(".py")), None)
+
         if best:
             found[best] = code
 
