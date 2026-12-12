@@ -36,6 +36,8 @@ MAX_ATTEMPTS = 3
 #   anthropic: ANTHROPIC_API_KEY, optional LLM_MODEL
 #   openai   : LLM_API_KEY, LLM_MODEL, optional LLM_BASE_URL
 #              (any OpenAI-compatible service)
+#   ollama   : local model, no key (LLM_MODEL default qwen2.5-coder:3b,
+#              OLLAMA_URL default http://127.0.0.1:11434). Set LLM_PROVIDER=ollama
 #   manual   : no key needed
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
@@ -166,7 +168,7 @@ def build_knowledge():
                 failed.append(url)
                 continue
 
-            soup = BeautifulSoup(response.text, "html.parser")
+            soup = BeautifulSoup(response.content, "html.parser")  # bytes: avoids wrong-charset garbage (â, Â¶)
 
             for tag in soup.select("script, style, nav, header, footer"):
                 tag.decompose()
@@ -405,6 +407,7 @@ def call_llm(prompt):
                 "model": os.environ.get("LLM_MODEL", DEFAULT_OLLAMA_MODEL),
                 "messages": [{"role": "user", "content": prompt}],
                 "stream": False,
+                # the default context is too small for our prompt
                 "options": {"num_ctx": 16384, "temperature": 0.2},
             },
             timeout=1800,
@@ -413,7 +416,8 @@ def call_llm(prompt):
         return response.json()["message"]["content"]
 
     if provider != "manual":
-        raise RuntimeError(f"Unknown LLM_PROVIDER: {provider!r}")
+        raise RuntimeError(f"Unknown LLM_PROVIDER: {provider!r} "
+                           "(use anthropic, openai, ollama or manual)")
 
     # manual mode: the human carries the text to and from any chat assistant
     PROMPT_FILE.write_text(prompt, encoding="utf-8")
