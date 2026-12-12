@@ -39,6 +39,8 @@ MAX_ATTEMPTS = 3
 #   manual   : no key needed
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:3b"
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 # --- Application configuration ----------------------------------------------
 
@@ -391,6 +393,24 @@ def call_llm(prompt):
         )
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"]
+
+    if provider == "ollama":
+        base = os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL).rstrip("/")
+        response = requests.post(
+            base + "/api/chat",
+            json={
+                "model": os.environ.get("LLM_MODEL", DEFAULT_OLLAMA_MODEL),
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "options": {"num_ctx": 16384, "temperature": 0.2},
+            },
+            timeout=1800,
+        )
+        response.raise_for_status()
+        return response.json()["message"]["content"]
+
+    if provider != "manual":
+        raise RuntimeError(f"Unknown LLM_PROVIDER: {provider!r}")
 
     # manual mode: the human carries the text to and from any chat assistant
     PROMPT_FILE.write_text(prompt, encoding="utf-8")
